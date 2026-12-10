@@ -3060,13 +3060,19 @@ function importData(file){
 }
 
 // Genera un informe de texto limpio (sin imágenes) para pegar en un chat de IA
-function buildAIReport(){
-  // Informe completo en texto plano pensado para que otra IA lo lea y lo analice.
+// opts: months = ['2026-11',...] (vacío = todos) · phase = 'all' | 'eval' | 'funded' · mode = 'full' | 'stats'
+function buildAIReport(opts={}){
+  // Informe en texto plano pensado para que otra IA lo lea y lo analice.
   // Usa EXACTAMENTE las mismas funciones de cálculo que el dashboard.
-  const ALL=[...DB.trades].sort((a,b)=> a.date<b.date?-1: a.date>b.date?1:0);
+  const selMonths=opts.months||[], phaseSel=opts.phase||'all', FULL=(opts.mode||'full')!=='stats';
+  const inMonth=d=>!selMonths.length||selMonths.includes((d||'').slice(0,7));
+  const phaseOk=t=>phaseSel==='all'||tradePhase(t)===phaseSel;
+  const ALL=[...DB.trades].filter(t=>inMonth(t.date)&&phaseOk(t)).sort((a,b)=> a.date<b.date?-1: a.date>b.date?1:0);
   const T=ALL.filter(t=>!isMinDay(t));     // trading normal
-  const MD=ALL.filter(isMinDay);           // días mínimos de fondeadas: van aparte (sección 7)
-  const NT=[...(DB.noTradeDays||[])].sort((a,b)=> a.date<b.date?-1:1);
+  const MD=ALL.filter(isMinDay);           // días mínimos de fondeadas: van aparte (sección 6)
+  // Los días sin operar y los simulados no tienen fase: solo entran si se exportan todos los trades
+  const NT=phaseSel==='all'?[...(DB.noTradeDays||[])].filter(n=>inMonth(n.date)).sort((a,b)=> a.date<b.date?-1:1):[];
+  const PHASE_TXT={all:'todos los trades (evaluación y fondeadas)',eval:'SOLO trades de EVALUACIÓN',funded:'SOLO trades de cuentas FONDEADAS'}[phaseSel];
   const L=[];
   const pct=v=>fmt(v,1)+'%';
   const pfTxt=arr=>{ const p=profitFactor(arr); return p===Infinity?'∞':fmt(p,2); };
@@ -3187,11 +3193,17 @@ function buildAIReport(){
   };
 
   // =================== CABECERA E INSTRUCCIONES ===================
-  L.push('=== INFORME COMPLETO DEL JOURNAL DE TRADING — CRT DESK (FUTUROS) ===');
+  L.push(`=== INFORME ${FULL?'COMPLETO':'DE ESTADÍSTICAS'} DEL JOURNAL DE TRADING — CRT DESK (FUTUROS) ===`);
+  L.push(`Contenido: ${PHASE_TXT} · meses: ${selMonths.length?[...selMonths].sort().map(monthLabel).join(', '):'todos'}${FULL?'':' · solo estadísticas (sin explicaciones ni detalle de cada trade)'}`);
   L.push(`Exportado: ${todayISO()} · Periodo: ${T.length?T[0].date+' → '+T[T.length-1].date:'sin trades'} · ${T.length} trades${uniqN(T)!==T.length?` (${uniqN(T)} decisiones únicas: hay trades copiados en varias cuentas)`:''} · ${NT.filter(n=>(n.type||'noday')==='noday').length} días sin operar · ${NT.filter(n=>n.type==='unfilled').length} entradas no ejecutadas`);
-  if(MD.length) L.push(`Además: ${MD.length} día(s) mínimo(s) en fondeadas, aparte (sección 7).`);
+  if(MD.length) L.push(`Además: ${MD.length} día(s) mínimo(s) en fondeadas, aparte (sección 6).`);
   L.push('Trader: opera futuros intradía (MNQ, MES, MYM...) con metodología CRT (Candle Range Theory) en prop firms (evaluaciones y cuentas fondeadas).');
   line();
+  if(!FULL){
+    L.push('Notas: unidad R (1R = riesgo del trade). Win rate sin contar BE; expectancy = media de R por trade. Setup por reglas falladas de la checklist: 0 = A+, 1 = A, 2 = B, 3+ = C. "—" = sin datos.');
+    line();
+  }
+  if(FULL){
   L.push('## 0. CÓMO LEER ESTE INFORME');
   L.push('- Unidad: R. 1R = el riesgo del trade (distancia de la entrada al stop loss). +2R = ganó el doble de lo arriesgado; -1R = saltó el stop.');
   L.push('- Resultado: se deduce del R realizado (>0 ganador, <0 perdedor, =0 BE). Los importes en $ son reales del bróker.');
@@ -3207,9 +3219,10 @@ function buildAIReport(){
   L.push('- R:R óptimo: para cada TP de 0,25R a 4R, si el MFE llegó → +TP; si no llegó y tocó el SL (perdedor o MAE ≥ 1) → -1R; si no llegó a ninguno (BE, cierre manual) → 0R. El óptimo es el TP con mayor expectancy simulada.');
   L.push('- Checklist de trades antiguos: si un trade no tiene registrado su total de reglas, sus reglas cumplidas se muestran con el texto de la checklist ACTUAL. El orden de las reglas es el mismo, pero alguna tenía otra redacción entonces (p. ej. "rangos LTF 8h-2h" en vez de "12h-1h", o "no tener rango contrario cerca"). Para esos trades, el setup guardado indica cuántas reglas falló (A+ = ninguna).');
   L.push('- "—" significa sin datos (no cero).');
-  L.push('- Trades simulados (sección 6, identificados como [S1], [S2]...): no operados, resultado hipotético. No mezclarlos con los reales ([T1], [T2]...).');
+  L.push('- Trades simulados (sección 5, identificados como [S1], [S2]...): no operados, resultado hipotético. No mezclarlos con los reales ([T1], [T2]...).');
   L.push('- Copias (⧉): cuando el trader toma el MISMO trade en varias cuentas, se registra una vez por cuenta y en las estadísticas cuenta como un trade por cuenta (así lo ha decidido el trader). Cada copia indica con qué otros [T#] comparte decisión; las "decisiones únicas" del bloque de estadísticas son los trades sin duplicar. Para analizar el proceso de decisión (win rate real del setup, errores, disciplina) ten en cuenta que una misma decisión pesa tantas veces como cuentas.');
-  L.push('- Días mínimos (sección 7, [D1], [D2]...): en cuentas fondeadas, trades hechos solo para cumplir los días mínimos de la prop (mucho riesgo para un objetivo pequeño, p. ej. arriesgar 600$ para ganar 100$), con sus propias reglas. NO están en las estadísticas de las secciones 1, 2 y 4 (no son el sistema de trading); su dinero SÍ está en el balance de las cuentas (sección 3).');
+  L.push('- Días mínimos (sección 6, [D1], [D2]...): en cuentas fondeadas, trades hechos solo para cumplir los días mínimos de la prop (mucho riesgo para un objetivo pequeño, p. ej. arriesgar 600$ para ganar 100$), con sus propias reglas. NO están en las estadísticas de las secciones 1 y 2 ni en el detalle de la 3 (no son el sistema de trading).');
+  L.push('- Cuentas: los trades no se asignan a cuentas concretas; cada trade indica si se hizo en evaluación o en fondeada. Desde nov-2026 un trade tomado en varias cuentas se apunta una sola vez, con el riesgo y el P&L sumados. Las cuentas, costes y payouts se llevan en otra herramienta y no están en este informe.');
   L.push('- Muestras pequeñas (sobre todo en meses sueltos) dan métricas poco fiables; tenlo en cuenta al sacar conclusiones.');
   line();
   L.push('Checklists vigentes:');
@@ -3220,9 +3233,10 @@ function buildAIReport(){
   L.push(`  Solo en trades de cuentas fondeadas se añade al final: ${PLAN_FUNDED_EXTRA.join(' · ')}. Y si además es una manipulación (normal o LTF): ${PLAN_FUNDED_MANIP_EXTRA.join(' · ')}; y si es en sesión de Londres: ${PLAN_FUNDED_LONDON_EXTRA.join(' · ')}. (Reglas añadidas el 2026-11-03: los trades fondeados anteriores tienen menos reglas y conservan su setup.)`);
   L.push('Flags de error posibles: '+Object.entries(FLAG_LABELS).filter(([k])=>k!=='clean').map(([,l])=>l).join(', '));
   line();
+  }
 
   // =================== 1. TOTAL ===================
-  L.push('## 1. ESTADÍSTICAS TOTALES (todo el historial)');
+  L.push(`## 1. ESTADÍSTICAS TOTALES (${selMonths.length?'meses seleccionados':'todo el historial'})`);
   statsBlock(T);
   L.push(`Racha actual de días limpios (sin ningún trade con error): ${cleanDayStreak(T)}`);
   calendarBlock(null);
@@ -3234,6 +3248,7 @@ function buildAIReport(){
   line();
 
   // =================== 2. POR MES ===================
+  if(months.length>1){
   L.push('## 2. ESTADÍSTICAS POR MES');
   L.push('Comparativa (mes · trades · expectancy · WR · R · P&L · % limpios · coste errores · nota disciplina trades):');
   months.forEach(ym=>{
@@ -3253,27 +3268,12 @@ function buildAIReport(){
     line();
   });
 
-  // =================== 3. CUENTAS Y ROI ===================
-  const accts=DB.accounts||[];
-  const costs=DB.propCosts||[], payouts=DB.payouts||[];
-  L.push('## 3. CUENTAS DE PROP FIRMS Y ROI');
-  const spent=costs.reduce((s,c)=>s+(c.amount||0),0), collected=payouts.reduce((s,p)=>s+(p.amount||0),0);
-  L.push(`Gastado: ${fmt$(spent)} (${costs.length} costes) · Cobrado: ${fmt$(collected)} (${payouts.length} payouts) · Neto: ${fmt$(collected-spent)}${spent>0?' · ROI: '+fmt((collected-spent)/spent*100,0)+'%':''}`);
-  const reachedFunded=a=>a.phase==='Funded'||['fondeada','payout'].includes(a.status);
-  const nPassed=accts.filter(a=>a.status==='pasada'||reachedFunded(a)).length;
-  const nDone=accts.filter(a=>(a.status||'en_curso')!=='en_curso'||reachedFunded(a)).length;
-  L.push(`Cuentas: ${accts.length} · en curso ${accts.filter(a=>(a.status||'en_curso')==='en_curso').length} · pasadas ${nPassed} (${nDone?pct(nPassed/nDone*100):'—'} de ${nDone} terminadas) · llegaron a fondeada ${accts.filter(reachedFunded).length} · con payout ${accts.filter(a=>a.status==='payout').length} · perdidas ${accts.filter(a=>a.status==='perdida').length}`);
-  accts.forEach(a=>L.push(`  - ${a.name} · ${[a.firm,a.plan].filter(Boolean).join(' ')} · estado ${STATUS_LABELS[a.status||'en_curso']||a.status}`));
-  L.push('(Desde nov-2026 los trades no se asignan a cuentas: cada trade solo indica si se hizo en evaluación o en fondeada. Un trade tomado en varias cuentas se apunta una vez, con el riesgo y P&L sumados.)');
-  if(costs.length){ L.push('Costes: '+costs.map(c=>`${c.date} ${c.concept||c.firm||''} ${fmt$(c.amount)}`).join(' | ')); }
-  if(payouts.length){ L.push('Payouts: '+payouts.map(p=>`${p.date} ${p.concept||p.firm||''} ${fmt$(p.amount)}`).join(' | ')); }
-  line();
+  }
 
-  // =================== 4. TODOS LOS TRADES ===================
-  L.push('## 4. DETALLE DE CADA TRADE (orden cronológico)');
+  // =================== 3. TODOS LOS TRADES ===================
   const tradeDetail=(t,i,pre)=>{
     const ph=tradePhase(t);
-    L.push(`[${pre}${i+1}] ${t.date} (${dow(t.date)}) · ${t.symbol||'—'} · cuenta: ${t.account||'sin cuenta'} · fase: ${ph==='funded'?'FUNDED':ph==='eval'?'EVAL':'—'}`);
+    L.push(`[${pre}${i+1}] ${t.date} (${dow(t.date)}) · ${t.symbol||'—'} · fase: ${ph==='funded'?'FUNDED':ph==='eval'?'EVAL':'—'}${t.account?' · cuenta (dato antiguo): '+t.account:''}`);
     const cs=pre==='T'?copySiblings(t):[];
     if(cs.length) L.push(`  ⧉ COPIA: es el mismo trade (misma entrada y misma decisión) que ${cs.map(x=>`[T${tIdx.get(x.id)+1}] (cuenta ${x.account||'sin cuenta'})`).join(', ')}. Solo cambian cuenta, riesgo y P&L.`);
     L.push(`  Tipo de entrada: ${ENTRY_TYPE_LABELS[t.entryType]||'no registrado (trade antiguo)'} · Setup: ${(t.setup||'—').replace('Setup ','')} · Sesión: ${t.session||'—'}${t.moveType?` · Origen del movimiento: ${MOVE_TYPES[t.moveType]||t.moveType}${t.moveOther?' ('+t.moveOther+')':''}`:''}`);
@@ -3295,34 +3295,39 @@ function buildAIReport(){
     L.push(`  Flags: ${errs.length?errs.map(f=>FLAG_LABELS[f]||f).join(', '):'limpio'}${errs.length?` · coste del error: ${fmtR(-tradeErrorCost(t)||0)}`:''} · nota de disciplina: ${ds==null?'—':discStyle(ds).label}${t.smt==='yes'?` · SMT (dato antiguo): ${t.smtResult}/${t.smtTiming}`:''}${(t.images&&t.images.length)?` · ${t.images.length} captura(s) no incluidas`:''}`);
     if(t.note) L.push(`  Nota del trader: ${t.note.replace(/\s*\n\s*/g,' ')}`);
   };
-  T.forEach((t,i)=>tradeDetail(t,i,'T'));
-  line();
+  if(FULL){
+    L.push('## 3. DETALLE DE CADA TRADE (orden cronológico)');
+    T.forEach((t,i)=>tradeDetail(t,i,'T'));
+    line();
+  }
 
-  // =================== 5. DÍAS SIN OPERAR ===================
-  if(NT.length){
-    L.push('## 5. DÍAS SIN OPERAR Y ENTRADAS NO EJECUTADAS');
+  // =================== 4. DÍAS SIN OPERAR ===================
+  if(NT.length&&FULL){
+    L.push('## 4. DÍAS SIN OPERAR Y ENTRADAS NO EJECUTADAS');
     NT.forEach(n=>{
       const noday=(n.type||'noday')==='noday';
       L.push(`- ${n.date} (${dow(n.date)}) · ${noday?'Día sin operar':'Entrada no ejecutada'}${n.reason?' · motivo: '+(NOTRADE_REASONS[n.reason]||n.reason):''}${noday?' · ¿siguió el plan?: '+(n.planFollowed==='yes'?'sí':n.planFollowed==='no'?'no':'sin marcar'):''}${n.note?' · nota: '+n.note.replace(/\s*\n\s*/g,' '):''}`);
     });
     line();
   }
-  // =================== 6. TRADES SIMULADOS ===================
-  const S=[...(DB.paperTrades||[])].sort((a,b)=> a.date<b.date?-1: a.date>b.date?1:0);
+  // =================== 5. TRADES SIMULADOS ===================
+  const S=phaseSel==='all'?[...(DB.paperTrades||[])].filter(t=>inMonth(t.date)).sort((a,b)=> a.date<b.date?-1: a.date>b.date?1:0):[];
   if(S.length){
-    L.push('## 6. TRADES SIMULADOS (NO OPERADOS)');
-    L.push('Setups que el trader habría tomado pero NO operó (sobre todo en la sesión de NY, que no opera en real). Resultado hipotético siguiendo su plan. NO están incluidos en ninguna estadística de las secciones 1-5. Sirven para evaluar si una sesión/setup tiene ventaja antes de arriesgar dinero.');
+    L.push('## 5. TRADES SIMULADOS (NO OPERADOS)');
+    L.push('Setups que el trader habría tomado pero NO operó (sobre todo en la sesión de NY, que no opera en real). Resultado hipotético siguiendo su plan. NO están incluidos en ninguna estadística de las secciones 1-4. Sirven para evaluar si una sesión/setup tiene ventaja antes de arriesgar dinero.');
     const sNY=S.filter(t=>t.session==='NY (15:30+)'), rNY=T.filter(t=>t.session==='NY (15:30+)');
     L.push(`Comparativa NY: simulados ${sNY.length} trades, exp ${sNY.length?fmtR(expectancy(sNY)):'—'} · reales ${rNY.length} trades, exp ${rNY.length?fmtR(expectancy(rNY)):'—'}`);
     statsBlock(S);
     breakdowns(S,true);
     line();
-    L.push('Detalle de cada trade simulado:');
-    S.forEach((t,i)=>tradeDetail(t,i,'S'));
-    line();
+    if(FULL){
+      L.push('Detalle de cada trade simulado:');
+      S.forEach((t,i)=>tradeDetail(t,i,'S'));
+      line();
+    }
   }
   if(MD.length){
-    L.push('## 7. DÍAS MÍNIMOS EN CUENTAS FONDEADAS (aparte del trading normal)');
+    L.push('## 6. DÍAS MÍNIMOS EN CUENTAS FONDEADAS (aparte del trading normal)');
     const s=minDayStats(MD);
     L.push(`Reglas de estos trades: ${PLAN_DIA_MINIMO.join(' · ')}`);
     L.push(`Días mínimos: ${s.n} (${s.w} ganados, ${s.l} perdidos, ${s.be} BE) · acierto ${s.wr==null?'—':pct(s.wr)} · acierto necesario para no perder ${s.beWR==null?'—':pct(s.beWR)} · neto ${fmt$(s.net)} · ganancia media ${s.avgW==null?'—':fmt$(s.avgW)} · pérdida media ${s.avgL==null?'—':fmt$(-s.avgL)} · peor ${s.worst==null?'—':fmt$(s.worst)} · 1 stop equivale a ${s.daysPerStop==null?'—':num(s.daysPerStop,1)} días ganados · reglas completas ${s.full}/${s.withPlan}`);
@@ -3330,20 +3335,74 @@ function buildAIReport(){
     L.push('Por sesión:');
     minDayBySession(MD).forEach(([k,x])=>L.push(`  - ${k}: ${x.n} días (${x.w} ganados / ${x.l} perdidos) · acierto ${x.wr==null?'—':pct(x.wr)} (necesario ${x.beWR==null?'—':pct(x.beWR)}) · neto ${fmt$(x.net)} · peor ${x.worst==null?'—':fmt$(x.worst)}`));
     line();
-    MD.forEach((t,i)=>tradeDetail(t,i,'D'));
-    line();
+    if(FULL){ MD.forEach((t,i)=>tradeDetail(t,i,'D')); line(); }
   }
   L.push('=== FIN DEL INFORME ===');
   return L.join('\n');
 }
-function exportAIReport(){
-  const report=buildAIReport();
+// Ventana de opciones del informe para IA (se recuerda la última elección mientras la app está abierta)
+let AI_OPTS={monthsMode:'all', months:[], phase:'all', mode:'full'};
+function aiReportOpts(){
+  const v=n=>{ const el=document.querySelector(`input[name="${n}"]:checked`); return el?el.value:null; };
+  const monthsMode=v('ai_months')||'all';
+  const months=monthsMode==='pick'?$$('#ai_monthList input:checked').map(x=>x.value):[];
+  return {monthsMode, months, phase:v('ai_phase')||'all', mode:v('ai_mode')||'full'};
+}
+function aiReportPreview(){
+  const o=aiReportOpts();
+  const list=$('#ai_monthList'); if(list) list.style.display=o.monthsMode==='pick'?'flex':'none';
+  const n=(DB.trades||[]).filter(t=>!isMinDay(t)&&(!o.months.length||o.months.includes(t.date.slice(0,7)))&&(o.phase==='all'||tradePhase(t)===o.phase)).length;
+  const el=$('#ai_preview');
+  if(el) el.innerHTML=(o.monthsMode==='pick'&&!o.months.length)?'<span style="color:var(--amber)">Marca al menos un mes.</span>':`Incluye <b>${n}</b> trade${n===1?'':'s'}${o.phase!=='all'?' (sin simulados ni días sin operar, que no tienen fase)':''}.`;
+}
+function openAIReportModal(){
+  const months=[...new Set((DB.trades||[]).map(t=>(t.date||'').slice(0,7)).filter(Boolean))].sort().reverse();
+  const cnt=ym=>(DB.trades||[]).filter(t=>!isMinDay(t)&&t.date.startsWith(ym)).length;
+  const radio=(name,val,label,hint)=>`<label class="plan-item" style="cursor:pointer"><input type="radio" name="${name}" value="${val}" ${(AI_OPTS[name.replace('ai_','')==='months'?'monthsMode':name.replace('ai_','')])===val?'checked':''} onchange="aiReportPreview()"><span>${label}${hint?` <span class="hint">${hint}</span>`:''}</span></label>`;
+  $('#modalBg').innerHTML=`<div class="modal">
+    <h2>Informe para IA 🤖 <button class="btn ghost sm icon" onclick="closeModal()">✕</button></h2>
+    <div class="field"><label>Meses</label>
+      ${radio('ai_months','all','Todos los meses')}
+      ${radio('ai_months','pick','Elegir meses')}
+      <div id="ai_monthList" style="margin:6px 0 0 26px;flex-wrap:wrap;gap:6px 14px">
+        ${months.map(ym=>`<label style="display:flex;align-items:center;gap:6px;cursor:pointer;text-transform:none;letter-spacing:0;font-weight:500"><input type="checkbox" value="${ym}" style="width:auto" ${AI_OPTS.months.includes(ym)?'checked':''} onchange="aiReportPreview()"> ${monthLabel(ym)} <span class="hint">(${cnt(ym)})</span></label>`).join('')||'<span class="hint">Sin trades.</span>'}
+      </div>
+    </div>
+    <div class="field"><label>Trades</label>
+      ${radio('ai_phase','all','Todos')}
+      ${radio('ai_phase','eval','Solo evaluaciones')}
+      ${radio('ai_phase','funded','Solo fondeadas')}
+    </div>
+    <div class="field"><label>Contenido</label>
+      ${radio('ai_mode','full','Completo','explicación de las métricas, checklists y detalle de cada trade')}
+      ${radio('ai_mode','stats','Solo estadísticas','sin explicaciones ni trade a trade: más corto')}
+    </div>
+    <div class="hint" id="ai_preview" style="margin:4px 0 12px"></div>
+    <div class="modal-actions">
+      <button class="btn ghost" onclick="closeModal()">Cancelar</button>
+      <button class="btn ghost" onclick="exportAIReport('copy')">Copiar</button>
+      <button class="btn primary" onclick="exportAIReport('file')">Descargar .txt</button>
+    </div>
+  </div>`;
+  $('#modalBg').classList.add('show');
+  aiReportPreview();
+}
+async function exportAIReport(how='file'){
+  const o=aiReportOpts();
+  if(o.monthsMode==='pick'&&!o.months.length){ toast('Marca al menos un mes'); return; }
+  AI_OPTS={...o, months:o.monthsMode==='pick'?o.months:AI_OPTS.months};
+  const report=buildAIReport(o);
+  if(how==='copy'){
+    try{ await navigator.clipboard.writeText(report); closeModal(); toast('Informe copiado: pégalo en el chat de la IA'); return; }
+    catch(e){ toast('No se pudo copiar: se descarga el archivo'); }
+  }
+  const tag=[o.phase==='funded'?'fondeadas':o.phase==='eval'?'evaluaciones':'',o.months.length?(o.months.length===1?o.months[0]:o.months.length+'meses'):'',o.mode==='stats'?'estadisticas':''].filter(Boolean).join('-');
   const blob=new Blob([report],{type:'text/plain'});
   const url=URL.createObjectURL(blob);
   const a=document.createElement('a');
-  a.href=url; a.download=`crtdesk-informe-${todayISO()}.txt`; a.click();
-  URL.revokeObjectURL(url);
-  toast('Informe para IA exportado');
+  a.href=url; a.download=`crtdesk-informe-${todayISO()}${tag?'-'+tag:''}.txt`; a.click();
+  setTimeout(()=>URL.revokeObjectURL(url),2000);
+  closeModal(); toast('Informe para IA exportado');
 }
 
 /* ============================================================
@@ -3360,7 +3419,7 @@ function init(){
   $('#noTradeBtn').onclick=()=>openNoTradeModal();
   $('#fab').onclick=openTradeModal;
   $('#exportBtn').onclick=exportData;
-  $('#aiReportBtn').onclick=exportAIReport;
+  $('#aiReportBtn').onclick=openAIReportModal;
   $('#importBtn').onclick=()=>$('#fileInput').click();
   $('#fileInput').onchange=e=>{ if(e.target.files[0]) importData(e.target.files[0]); e.target.value=''; };
   if($('#logoutBtn')) $('#logoutBtn').onclick=()=>Cloud.logout();
