@@ -534,7 +534,7 @@ function render(){
     ? `<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-start">${phaseFilterBar()}${showMonth?monthFilterBar():''}</div>`
     : '';
   const hasNoTrade=(DB.noTradeDays||[]).length>0;
-  if(CURRENT_TAB!=='roi' && CURRENT_TAB!=='sim' && !T.length && !(CURRENT_TAB==='calendar'&&hasNoTrade)){
+  if(!T.length && !(CURRENT_TAB==='calendar'&&hasNoTrade)){
     // Hay trades pero ninguno con este filtro (mes / Eval-Funded): no mostrar "aún no hay trades"
     v.innerHTML = filterBars() + (DB.trades.length && showFilter
       ? `<div class="empty"><div class="ico">◴</div><p class="hint">No hay trades con este filtro. Cambia el mes o Eval/Funded.</p></div>`
@@ -545,10 +545,8 @@ function render(){
     overview:renderOverview,
     discipline:renderDiscipline,
     performance:renderPerformance,
-    roi:renderROI,
     calendar:renderCalendar,
-    journal:renderJournal,
-    sim:renderSim
+    journal:renderJournal
   })[CURRENT_TAB](v, T);
   if(CURRENT_TAB==='performance' && MD.length) v.insertAdjacentHTML('beforeend', minDayCard(MD));
   // prepend filter bar en pestañas de métricas
@@ -3069,7 +3067,7 @@ function buildAIReport(opts={}){
   const phaseOk=t=>phaseSel==='all'||tradePhase(t)===phaseSel;
   const ALL=[...DB.trades].filter(t=>inMonth(t.date)&&phaseOk(t)).sort((a,b)=> a.date<b.date?-1: a.date>b.date?1:0);
   const T=ALL.filter(t=>!isMinDay(t));     // trading normal
-  const MD=ALL.filter(isMinDay);           // días mínimos de fondeadas: van aparte (sección 6)
+  const MD=ALL.filter(isMinDay);           // días mínimos de fondeadas: van aparte (sección 5)
   // Los días sin operar y los simulados no tienen fase: solo entran si se exportan todos los trades
   const NT=phaseSel==='all'?[...(DB.noTradeDays||[])].filter(n=>inMonth(n.date)).sort((a,b)=> a.date<b.date?-1:1):[];
   const PHASE_TXT={all:'todos los trades (evaluación y fondeadas)',eval:'SOLO trades de EVALUACIÓN',funded:'SOLO trades de cuentas FONDEADAS'}[phaseSel];
@@ -3196,7 +3194,7 @@ function buildAIReport(opts={}){
   L.push(`=== INFORME ${FULL?'COMPLETO':'DE ESTADÍSTICAS'} DEL JOURNAL DE TRADING — CRT DESK (FUTUROS) ===`);
   L.push(`Contenido: ${PHASE_TXT} · meses: ${selMonths.length?[...selMonths].sort().map(monthLabel).join(', '):'todos'}${FULL?'':' · solo estadísticas (sin explicaciones ni detalle de cada trade)'}`);
   L.push(`Exportado: ${todayISO()} · Periodo: ${T.length?T[0].date+' → '+T[T.length-1].date:'sin trades'} · ${T.length} trades${uniqN(T)!==T.length?` (${uniqN(T)} decisiones únicas: hay trades copiados en varias cuentas)`:''} · ${NT.filter(n=>(n.type||'noday')==='noday').length} días sin operar · ${NT.filter(n=>n.type==='unfilled').length} entradas no ejecutadas`);
-  if(MD.length) L.push(`Además: ${MD.length} día(s) mínimo(s) en fondeadas, aparte (sección 6).`);
+  if(MD.length) L.push(`Además: ${MD.length} día(s) mínimo(s) en fondeadas, aparte (sección 5).`);
   L.push('Trader: opera futuros intradía (MNQ, MES, MYM...) con metodología CRT (Candle Range Theory) en prop firms (evaluaciones y cuentas fondeadas).');
   line();
   if(!FULL){
@@ -3219,9 +3217,8 @@ function buildAIReport(opts={}){
   L.push('- R:R óptimo: para cada TP de 0,25R a 4R, si el MFE llegó → +TP; si no llegó y tocó el SL (perdedor o MAE ≥ 1) → -1R; si no llegó a ninguno (BE, cierre manual) → 0R. El óptimo es el TP con mayor expectancy simulada.');
   L.push('- Checklist de trades antiguos: si un trade no tiene registrado su total de reglas, sus reglas cumplidas se muestran con el texto de la checklist ACTUAL. El orden de las reglas es el mismo, pero alguna tenía otra redacción entonces (p. ej. "rangos LTF 8h-2h" en vez de "12h-1h", o "no tener rango contrario cerca"). Para esos trades, el setup guardado indica cuántas reglas falló (A+ = ninguna).');
   L.push('- "—" significa sin datos (no cero).');
-  L.push('- Trades simulados (sección 5, identificados como [S1], [S2]...): no operados, resultado hipotético. No mezclarlos con los reales ([T1], [T2]...).');
   L.push('- Copias (⧉): cuando el trader toma el MISMO trade en varias cuentas, se registra una vez por cuenta y en las estadísticas cuenta como un trade por cuenta (así lo ha decidido el trader). Cada copia indica con qué otros [T#] comparte decisión; las "decisiones únicas" del bloque de estadísticas son los trades sin duplicar. Para analizar el proceso de decisión (win rate real del setup, errores, disciplina) ten en cuenta que una misma decisión pesa tantas veces como cuentas.');
-  L.push('- Días mínimos (sección 6, [D1], [D2]...): en cuentas fondeadas, trades hechos solo para cumplir los días mínimos de la prop (mucho riesgo para un objetivo pequeño, p. ej. arriesgar 600$ para ganar 100$), con sus propias reglas. NO están en las estadísticas de las secciones 1 y 2 ni en el detalle de la 3 (no son el sistema de trading).');
+  L.push('- Días mínimos (sección 5, [D1], [D2]...): en cuentas fondeadas, trades hechos solo para cumplir los días mínimos de la prop (mucho riesgo para un objetivo pequeño, p. ej. arriesgar 600$ para ganar 100$), con sus propias reglas. NO están en las estadísticas de las secciones 1 y 2 ni en el detalle de la 3 (no son el sistema de trading).');
   L.push('- Cuentas: los trades no se asignan a cuentas concretas; cada trade indica si se hizo en evaluación o en fondeada. Desde nov-2026 un trade tomado en varias cuentas se apunta una sola vez, con el riesgo y el P&L sumados. Las cuentas, costes y payouts se llevan en otra herramienta y no están en este informe.');
   L.push('- Muestras pequeñas (sobre todo en meses sueltos) dan métricas poco fiables; tenlo en cuenta al sacar conclusiones.');
   line();
@@ -3311,7 +3308,7 @@ function buildAIReport(opts={}){
     line();
   }
   // =================== 5. TRADES SIMULADOS ===================
-  const S=phaseSel==='all'?[...(DB.paperTrades||[])].filter(t=>inMonth(t.date)).sort((a,b)=> a.date<b.date?-1: a.date>b.date?1:0):[];
+  const S=[];   // la pestaña Simulados se quitó (dic-2026): ya no salen en el informe
   if(S.length){
     L.push('## 5. TRADES SIMULADOS (NO OPERADOS)');
     L.push('Setups que el trader habría tomado pero NO operó (sobre todo en la sesión de NY, que no opera en real). Resultado hipotético siguiendo su plan. NO están incluidos en ninguna estadística de las secciones 1-4. Sirven para evaluar si una sesión/setup tiene ventaja antes de arriesgar dinero.');
@@ -3327,7 +3324,7 @@ function buildAIReport(opts={}){
     }
   }
   if(MD.length){
-    L.push('## 6. DÍAS MÍNIMOS EN CUENTAS FONDEADAS (aparte del trading normal)');
+    L.push('## 5. DÍAS MÍNIMOS EN CUENTAS FONDEADAS (aparte del trading normal)');
     const s=minDayStats(MD);
     L.push(`Reglas de estos trades: ${PLAN_DIA_MINIMO.join(' · ')}`);
     L.push(`Días mínimos: ${s.n} (${s.w} ganados, ${s.l} perdidos, ${s.be} BE) · acierto ${s.wr==null?'—':pct(s.wr)} · acierto necesario para no perder ${s.beWR==null?'—':pct(s.beWR)} · neto ${fmt$(s.net)} · ganancia media ${s.avgW==null?'—':fmt$(s.avgW)} · pérdida media ${s.avgL==null?'—':fmt$(-s.avgL)} · peor ${s.worst==null?'—':fmt$(s.worst)} · 1 stop equivale a ${s.daysPerStop==null?'—':num(s.daysPerStop,1)} días ganados · reglas completas ${s.full}/${s.withPlan}`);
@@ -3353,7 +3350,7 @@ function aiReportPreview(){
   const list=$('#ai_monthList'); if(list) list.style.display=o.monthsMode==='pick'?'flex':'none';
   const n=(DB.trades||[]).filter(t=>!isMinDay(t)&&(!o.months.length||o.months.includes(t.date.slice(0,7)))&&(o.phase==='all'||tradePhase(t)===o.phase)).length;
   const el=$('#ai_preview');
-  if(el) el.innerHTML=(o.monthsMode==='pick'&&!o.months.length)?'<span style="color:var(--amber)">Marca al menos un mes.</span>':`Incluye <b>${n}</b> trade${n===1?'':'s'}${o.phase!=='all'?' (sin simulados ni días sin operar, que no tienen fase)':''}.`;
+  if(el) el.innerHTML=(o.monthsMode==='pick'&&!o.months.length)?'<span style="color:var(--amber)">Marca al menos un mes.</span>':`Incluye <b>${n}</b> trade${n===1?'':'s'}${o.phase!=='all'?' (sin los días sin operar, que no tienen fase)':''}.`;
 }
 function openAIReportModal(){
   const months=[...new Set((DB.trades||[]).map(t=>(t.date||'').slice(0,7)).filter(Boolean))].sort().reverse();
