@@ -548,6 +548,7 @@ function render(){
     calendar:renderCalendar,
     journal:renderJournal
   })[CURRENT_TAB](v, T);
+  if(CURRENT_TAB==='performance' && T.some(t=>t.trail)) v.insertAdjacentHTML('beforeend', trailCard(T));
   if(CURRENT_TAB==='performance' && MD.length) v.insertAdjacentHTML('beforeend', minDayCard(MD));
   // prepend filter bar en pestañas de métricas
   if(showFilter){
@@ -828,6 +829,44 @@ function tradeDrillList(items, opts={}){
       }).join('')}
     </div>
   </details>`;
+}
+
+/* ============================================================
+   TRAIL STOP — ¿mover el stop a beneficio me ayuda o me quita?
+   Compara el R real con el que habría salido sin tocar el stop
+   (TP = R planificado, BE = 0R, SL = -1R).
+   ============================================================ */
+const TRAIL_ALT_R=t=>t.trailAlt==='tp'?(t.plannedR||0):t.trailAlt==='be'?0:t.trailAlt==='sl'?-1:null;
+function trailStats(arr){
+  const reg=arr.filter(t=>t.trail==='yes'||t.trail==='no');
+  const Y=reg.filter(t=>t.trail==='yes'&&t.trailAlt), N=reg.filter(t=>t.trail==='no');
+  const real=Y.reduce((s,t)=>s+(t.realizedR||0),0), alt=Y.reduce((s,t)=>s+TRAIL_ALT_R(t),0);
+  const saved=Y.filter(t=>t.trailAlt==='sl'), cut=Y.filter(t=>t.trailAlt==='tp');
+  return { reg:reg.length, yes:Y.length, no:N.length, real, alt, diff:real-alt,
+    saved:saved.length, savedR:saved.reduce((s,t)=>s+(t.realizedR||0)-(-1),0),
+    cut:cut.length, cutR:cut.reduce((s,t)=>s+(t.plannedR||0)-(t.realizedR||0),0),
+    beN:Y.filter(t=>t.trailAlt==='be').length,
+    expY:Y.length?real/Y.length:null, expAlt:Y.length?alt/Y.length:null, expN:N.length?expectancy(N):null };
+}
+function trailCard(arr){
+  const s=trailStats(arr);
+  const Y=arr.filter(t=>t.trail==='yes'&&t.trailAlt);
+  const verdict=!s.yes?'Aún no has movido el stop en ningún trade registrado.'
+    : s.diff>0.001?`Mover el stop te ha <b>dado ${fmtR(s.diff)}</b> en ${s.yes} trades frente a no tocarlo.`
+    : s.diff<-0.001?`Mover el stop te ha <b>costado ${fmtR(s.diff)}</b> en ${s.yes} trades: sin tocarlo habrías ganado más.`
+    : `Mover el stop te ha dado lo mismo que no tocarlo (${s.yes} trades).`;
+  return `<div class="card" style="margin-top:14px">
+    <h3>Trail stop 🎚 <span class="hint" style="text-transform:none;letter-spacing:0">¿mover el stop a beneficio te ayuda?</span></h3>
+    <div class="grid g-4" style="margin-bottom:12px">
+      ${statCard('Moviste el stop', s.yes, `de ${s.reg} trades registrados`)}
+      ${statCard('Con trail', s.yes?fmtR(s.real):'—', s.yes?'sin tocar: '+fmtR(s.alt):'', s.yes?cls(s.diff):'')}
+      ${statCard('Te salvó del SL', s.saved, s.saved?'+'+fmt(s.savedR,2)+'R frente a -1R':'')}
+      ${statCard('Te cortó el TP', s.cut, s.cut?'-'+fmt(s.cutR,2)+'R que no cobraste':'')}
+    </div>
+    <div class="insight ${s.diff<-0.001?'warn':''}">${verdict}${s.yes&&s.yes<20?' ⚠ Con menos de 20 trades con trail, tómalo como orientación.':''}</div>
+    <div class="hint" style="margin-top:10px">Cálculo: sin tocar el stop, TP = tu R planificado, BE = 0R, SL = -1R. ${s.no?`Trades sin mover el stop: ${s.no} (expectancy ${fmtR(s.expN)}).`:''}</div>
+    ${Y.length?tradeDrillList([...Y].sort((a,b)=>a.date<b.date?1:-1).map(t=>{ const d=(t.realizedR||0)-TRAIL_ALT_R(t); return {t,tag:`real ${fmtR(t.realizedR||0)} · sin tocar ${t.trailAlt.toUpperCase()} (${d>=0?'+':''}${fmt(d,2)}R)`,tone:d>0.001?'ok':d<-0.001?'bad':'neutral'}; }),{label:'Ver trades con trail'}):''}
+  </div>`;
 }
 
 /* ============================================================
@@ -1796,7 +1835,7 @@ function renderJournal(v, T){
       <button class="chip ${JOURNAL_FILTER==='errors'?'on':''}" onclick="setJournalFilter('errors')">Con error</button>
     </div>
     <div class="table-wrap"><table>
-      <thead><tr><th>Fecha</th><th>Símbolo</th><th>Setup</th><th>Sesión</th><th>Plan R</th><th>Real R</th><th>P&L</th><th>Estado</th><th>Flags</th><th></th></tr></thead>
+      <thead><tr><th>Fecha</th><th>Símbolo</th><th>Setup</th><th>Sesión</th><th>Plan R</th><th>Real R</th><th>P&L</th><th>Estado</th><th title="¿Moví el stop a beneficio antes del TP?">Trail</th><th title="¿Dónde habría acabado si no lo toco?">Sin tocar</th><th>Flags</th><th></th></tr></thead>
       <tbody>${filtered.map(t=>{
         const errs=(t.flags||[]).filter(f=>f!=='clean');
         return `<tr>
@@ -1808,6 +1847,8 @@ function renderJournal(v, T){
           <td class="${cls(t.realizedR)}">${fmtR(t.realizedR)}</td>
           <td class="${cls(t.pnl)}">${fmt$(t.pnl)}</td>
           <td><span class="tag ${t.result==='win'?'ok':t.result==='loss'?'bad':'neutral'}">${t.result==='win'?'Gan':t.result==='loss'?'Perd':'BE'}</span>${t.exitType==='manual'?' <span class="tag warn" title="cierre manual">✋</span>':''}</td>
+          <td>${t.trail==='yes'?'<span class="tag warn">Sí</span>':t.trail==='no'?'<span class="hint">No</span>':'<span class="hint">—</span>'}</td>
+          <td>${t.trail==='yes'&&t.trailAlt?`<span class="tag ${t.trailAlt==='tp'?'ok':t.trailAlt==='sl'?'bad':'neutral'}">${t.trailAlt.toUpperCase()}</span>`:'<span class="hint">—</span>'}</td>
           <td>${errs.length?errs.map(f=>`<span class="tag bad" style="margin:1px">${FLAG_LABELS[f]||f}</span>`).join(''):'<span class="tag ok">limpio</span>'}</td>
           <td><button class="btn ghost sm icon" onclick="editTrade('${t.id}')">✎</button></td>
         </tr>`;
@@ -2342,6 +2383,23 @@ function tradeModal(t){
       </select>
       <div class="hint" style="margin-top:5px">Lo que de verdad cuenta para tus métricas es el <b>R realizado</b> de arriba. Esto solo clasifica cómo cerraste.</div>
     </div>
+    <div class="field-row" id="f_trailRow">
+      <div class="field"><label>¿Moví el stop a beneficio antes del TP?</label>
+        <select id="f_trail" onchange="onTrailChange()">
+          <option value="" ${!e.trail?'selected':''}>— elige —</option>
+          <option value="no" ${e.trail==='no'?'selected':''}>No</option>
+          <option value="yes" ${e.trail==='yes'?'selected':''}>Sí</option>
+        </select>
+      </div>
+      <div class="field" id="f_trailAltWrap" style="${e.trail==='yes'?'':'display:none'}"><label>¿Dónde habría acabado si no lo toco?</label>
+        <select id="f_trailAlt">
+          <option value="" ${!e.trailAlt?'selected':''}>— elige —</option>
+          <option value="tp" ${e.trailAlt==='tp'?'selected':''}>TP</option>
+          <option value="be" ${e.trailAlt==='be'?'selected':''}>BE</option>
+          <option value="sl" ${e.trailAlt==='sl'?'selected':''}>SL</option>
+        </select>
+      </div>
+    </div>
     <div class="field-row">
       <div class="field" id="f_dolWrap"><label>¿Llegó al DOL final?</label>
         <select id="f_dolReached">
@@ -2507,6 +2565,9 @@ function onAccountChange(){
   if($('#f_copies')) onCopyToggle(); // oculta la cuenta principal de la lista de copias (y redibuja la checklist)
   else rebuildChecklist(); // la regla de cuentas fondeadas aparece/desaparece según la cuenta
 }
+function onTrailChange(){
+  const w=$('#f_trailAltWrap'); if(w) w.style.display=$('#f_trail').value==='yes'?'':'none';
+}
 function onRealizedRChange(){
   const r=parseFloat($('#f_realizedR')?.value);
   const risk=parseFloat($('#f_riskUSD')?.value)||0;
@@ -2619,6 +2680,10 @@ function saveTrade(id){
   const flags=$('#modalBg')._flags;
   const realizedR=parseFloat($('#f_realizedR').value);
   const SIM=TRADE_MODE==='sim';
+  // Trail stop: obligatorio en los trades nuevos (desde dic-2026)
+  const trail=$('#f_trail')?.value||'', trailAlt=trail==='yes'?($('#f_trailAlt')?.value||''):'';
+  if(!SIM && !id && !trail){ toast('Indica si moviste el stop a beneficio antes del TP'); return; }
+  if(!SIM && trail==='yes' && !trailAlt){ toast('Indica dónde habría acabado si no tocas el stop'); return; }
   if(SIM) DB.paperTrades=DB.paperTrades||[];
   const STORE=SIM?DB.paperTrades:DB.trades;
   const existing=id?STORE.find(x=>x.id===id):null;
@@ -2653,6 +2718,8 @@ function saveTrade(id){
     pnl:parseFloat($('#f_pnl').value)|| ((isNaN(realizedR)?0:realizedR)*(parseFloat($('#f_riskUSD').value)||0)),
     result:resultFromR(realizedR)||'be',
     exitType:$('#f_exitType').value,
+    trail: trail||undefined,
+    trailAlt: trailAlt||undefined,
     result11:existing?.result11||'',
     dolReached:$('#f_dolReached').value,
     dolR:parseFloat($('#f_dolR').value),
@@ -3139,6 +3206,9 @@ function buildAIReport(opts={}){
       const tp=be.filter(t=>t.mfe!=null&&!isNaN(t.mfe)&&t.mfe>=(t.plannedR||0));
       L.push(`Break-even: ${be.length} salidas por BE · ${tp.length} habrían llegado a TP (dejaste ${num(tp.reduce((s,t)=>s+(t.plannedR||0),0))}R / ${fmt$(tp.reduce((s,t)=>s+(t.plannedR||0)*(t.riskUSD||0),0))})`);
     }
+    // Trail stop
+    const ts=trailStats(arr);
+    if(ts.reg) L.push(`Trail stop: ${ts.reg} trades registrados · movió el stop a beneficio en ${ts.yes} (${ts.no} no) · con trail: ${fmtR(ts.real)} vs sin tocar ${fmtR(ts.alt)} → diferencia ${fmtR(ts.diff)} · le salvó del SL ${ts.saved} veces (+${num(ts.savedR)}R) · le cortó el TP ${ts.cut} veces (-${num(ts.cutR)}R) · habría acabado en BE ${ts.beN}`);
     // Cierres manuales
     const man=arr.filter(t=>t.exitType==='manual'&&(t.realizedR||0)>=0&&t.mfe!=null&&!isNaN(t.mfe));
     if(man.length){
@@ -3216,6 +3286,7 @@ function buildAIReport(opts={}){
   L.push('- Nota de disciplina: A+ = 4, A = 3, B = 2, C = 1; un trade con cualquier flag de error cuenta como C. El día hace la media (≥3,5 A+, ≥2,5 A, ≥1,5 B, resto C). Días sin operar: 4 si siguió el plan, 1 si no; sin marcar no cuentan.');
   L.push('- R:R óptimo: para cada TP de 0,25R a 4R, si el MFE llegó → +TP; si no llegó y tocó el SL (perdedor o MAE ≥ 1) → -1R; si no llegó a ninguno (BE, cierre manual) → 0R. El óptimo es el TP con mayor expectancy simulada.');
   L.push('- Checklist de trades antiguos: si un trade no tiene registrado su total de reglas, sus reglas cumplidas se muestran con el texto de la checklist ACTUAL. El orden de las reglas es el mismo, pero alguna tenía otra redacción entonces (p. ej. "rangos LTF 8h-2h" en vez de "12h-1h", o "no tener rango contrario cerca"). Para esos trades, el setup guardado indica cuántas reglas falló (A+ = ninguna).');
+  L.push('- Trail stop (registrado desde dic-2026): si el trader movió el stop a beneficio antes del TP, y dónde habría acabado sin tocarlo (TP = R planificado, BE = 0R, SL = -1R). "Diferencia" = R real con trail − R sin tocar: positivo = el trail le ayudó.');
   L.push('- "—" significa sin datos (no cero).');
   L.push('- Copias (⧉): cuando el trader toma el MISMO trade en varias cuentas, se registra una vez por cuenta y en las estadísticas cuenta como un trade por cuenta (así lo ha decidido el trader). Cada copia indica con qué otros [T#] comparte decisión; las "decisiones únicas" del bloque de estadísticas son los trades sin duplicar. Para analizar el proceso de decisión (win rate real del setup, errores, disciplina) ten en cuenta que una misma decisión pesa tantas veces como cuentas.');
   L.push('- Días mínimos (sección 5, [D1], [D2]...): en cuentas fondeadas, trades hechos solo para cumplir los días mínimos de la prop (mucho riesgo para un objetivo pequeño, p. ej. arriesgar 600$ para ganar 100$), con sus propias reglas. NO están en las estadísticas de las secciones 1 y 2 ni en el detalle de la 3 (no son el sistema de trading).');
@@ -3286,6 +3357,7 @@ function buildAIReport(opts={}){
       }
     }
     L.push(`  Riesgo: ${t.riskUSD?fmt$(t.riskUSD):'—'} · R planificado: ${num(t.plannedR)} · R realizado: ${fmtR(t.realizedR||0)} · P&L: ${fmt$(t.pnl||0)} · Resultado: ${t.result==='win'?'GANADOR':t.result==='loss'?'PERDEDOR':'BE'} · Salida: ${EXIT_LABELS[t.exitType]||t.exitType||'—'}`);
+    if(t.trail) L.push(`  Trail stop: ${t.trail==='yes'?`SÍ movió el stop a beneficio antes del TP · sin tocarlo habría acabado en ${(t.trailAlt||'—').toUpperCase()} (${TRAIL_ALT_R(t)==null?'—':fmtR(TRAIL_ALT_R(t))})`:'no movió el stop'}`);
     L.push(`  MFE: ${t.mfe!=null&&!isNaN(t.mfe)?num(t.mfe)+'R':'—'} · MAE: ${t.mae!=null&&!isNaN(t.mae)?num(Math.abs(t.mae))+'R':'—'} · DOL a: ${t.dolR!=null&&!isNaN(t.dolR)?num(t.dolR)+'R':'—'} · ¿Llegó al DOL?: ${t.dolReached==='yes'?'sí':t.dolReached==='no'?'no':'—'}`);
     const errs=(t.flags||[]).filter(f=>f!=='clean');
     const ds=tradeDiscScore(t);
